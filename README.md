@@ -25,22 +25,27 @@
 | `lib/fold.js` | 折叠策略、`{#code FOLDED}` 摘要、seed index 渲染 |
 | `cordis.patch.yml` | Host 行 + `ptc-fold` 预设 |
 
-## 设置项（Settings 可改，实时生效）
+## 设置项：改 `~/.dsh/context-saver.json`，约 1 秒生效
+
+**DSH 的设置页不显示本插件**。设置页的表单来自插件自带的客户端页面（`plugins.row.config` / `settings.section` 注册）；本插件是纯 Host 插件，没有客户端代码，所以插件管理里只有一行、没有「Configure」。设置只在这个 JSON 文件里，插件监听它并热更新，不需要重挂。
 
 | 字段 | 默认 | 含义 |
 |---|---|---|
 | `thresholdRatio` | 0.45 | 压缩触发比例（Pi 标准值） |
 | `retainRatio` | 0.16 | 压缩后保留比例（`retainTokens` 为 0 时才生效） |
-| `retainTokens` | 12000 | 压缩后保留的绝对 token 数，优先于比例（Pi 的做法） |
-| `maxInlineToolChars` | 40000 | MCP 结果超过此长度直接折叠成指针 |
+| `retainTokens` | 12000 | 压缩后保留的绝对 token 数，优先于比例 |
+| `maxInlineToolChars` | 40000 | 单条 MCP 结果超过此长度直接折叠成指针 |
 | `headroomTokens` | 65536 | 窗口余量 |
-| `foldAtTokens` | 100000 | 折叠触发阈值 |
-| `foldStepTokens` | 12000 | 单次折叠至少释放的量 |
-| `tailTokens` | 40000 | 受保护尾部，最新结果永不折叠 |
+| `foldAtRatio` | 0.45 | 折叠触发比例（有 cacheRead 时） |
+| `coldFoldAtRatio` | 0.25 | 无 cacheRead 时的折叠比例 |
+| `foldStepRatio` | 0.12 | 单次折叠至少释放的窗口比例 |
+| `tailRatio` | 0.12 | 受保护尾部比例，最新结果永不折叠 |
+| `contextWindow` | 1048576 | 读不到会话窗口时的回退值 |
+| `foldAtTokens` / `foldStepTokens` / `tailTokens` | 0 | 设为 >0 则改用绝对值，覆盖上面三个比例 |
 | `minFoldChars` | 2000 | 低于此长度不折叠 |
 | `seedIndexMaxChars` | 24000 | seed index 上限 |
 | `callTimeoutMs` | 120000 | MCP 调用超时 |
-| `servers` | `[]` | MCP 服务器列表（结构化配置，改后重连） |
+| `servers` | `[]`（不写则镜像 manager） | 差集：manager 里没有的服务器，或对同名服务器的字段覆盖 |
 
 ## 折叠与压缩怎么走
 
