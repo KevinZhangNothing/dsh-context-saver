@@ -93,6 +93,7 @@ plugin_manager action=install_bundle target=./dsh-context-saver
 - 折叠阈值是字符估算，不是 `tokenMeter`（差 10% 量级）。
 - `ptc-fold` 复制自本机 0.3.0-rc.1 的 `ptc`，升级 DSH 后需重新生成。
 - MCP 仅支持 stdio；`direct` 曝光未实现，会按 `deferred` 处理。
+- 在 **PTC + Fold** 里，自动压缩走确定性 seed index，但手动 `/compact` 仍由官方 `dsh-compaction-basic`（`auto: false`）执行，会调用模型生成摘要；这一行存在的目的是提供 `command-compact` 注入的 `compaction` 服务。
 
 ## License
 

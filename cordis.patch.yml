@@ -1,6 +1,8 @@
-# dsh-context-saver: PTC preset variant that leaves compaction to the
-# Host-level dsh-compaction-fold engine (deterministic seed index, no LLM summary).
-# The model-backed backend row is removed; the pruner and /compact stay.
+# dsh-context-saver: PTC preset variant that leaves automatic compaction to the
+# Host-level context-saver engine (deterministic seed index, no LLM summary).
+# dsh-compaction-basic stays with auto: false: it is the provider of the
+# `compaction` service that command-compact injects, so manual /compact still
+# works (through the shipped LLM summarizer); the pruner stays.
 - insert:
     - id: context-saver
       name: 'dsh-context-saver'
@@ -91,6 +93,14 @@
               compaction: true
               toolResultPruner: true
             config:
+              # Manual /compact only: auto: false keeps automatic compaction
+              # on the Host-level context-saver (deterministic seed index),
+              # while this row still provides the `compaction` service that
+              # command-compact injects.
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  auto: false
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-result-pruner
