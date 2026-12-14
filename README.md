@@ -25,9 +25,9 @@
 | `lib/fold.js` | 折叠策略、`{#code FOLDED}` 摘要、seed index 渲染 |
 | `cordis.patch.yml` | Host 行 + `ptc-fold` 预设 |
 
-## 设置项：改 `~/.dsh/context-saver.json`，约 1 秒生效
+## 设置项：设置页有入口，也可以直接改 JSON
 
-**DSH 的设置页不显示本插件**。设置页的表单来自插件自带的客户端页面（`plugins.row.config` / `settings.section` 注册）；本插件是纯 Host 插件，没有客户端代码，所以插件管理里只有一行、没有「Configure」。设置只在这个 JSON 文件里，插件监听它并热更新，不需要重挂。
+插件带一个客户端页面，在 **设置 → 上下文预算** 里可改下面的数值/开关；保存时写入 `~/.dsh/context-saver.json`（通过 Host 的 `webServer` JSON 路由），插件监听到文件变化后约 1 秒内生效，不需要重挂。也可以直接编辑这个 JSON 文件。
 
 | 字段 | 默认 | 含义 |
 |---|---|---|
