@@ -53,13 +53,13 @@
 
 压缩时 `summarize()` 抽取请求、结论、tool_call 动作、错误行，渲染成 seed index；base 引擎负责选段、framing、重试与 durable 写入。
 
-## 配置：零配置，自动跟随 mcp-manager
+## 配置：零配置，自动跟随官方 Connectors
 
-插件默认把 `~/.dsh/mcp-manager.json` 里的 stdio 服务器原样镜像成自己的清单：用户在 manager 里增删改 MCP，插件自动跟随，**不需要写任何配置文件、也不需要重挂**。两个文件都被监听（1s 轮询 + 500ms 去抖），变更后 diff：新增/参数变化重连，删除断开并清理目录与 deny 名单。
+插件把官方 Connectors 的 MCP 服务器（profile patch 里 `@deepseek-ai/dsh-mcp-manager/server` 的行）镜像成自己的清单：从 `ctx.configEditor.configuration()` 取每行的 config，并监听 profile patch（`configEditor.documentPath`，1s 轮询 + 500ms 去抖）。用户在 **插件 → Connectors** 里增删改 MCP，插件自动跟随，**不需要写任何配置文件、也不需要重挂**；变更后 diff：新增/参数变化重连，删除断开并清理目录与 deny 名单。只镜像 `transport: stdio` 的行。
 
-`~/.dsh/context-saver.json` 变成可选的差集覆盖，只写 manager 里没有的服务器（例如不在 manager 里的 `cua-driver`）或个别字段覆盖（`command`/`args`/`env`/`cwd`）；`disabled: true` 可让某台不被接管。不写这个文件时插件完全靠 mirror 工作，阈值走 bundle 默认值。
+`~/.dsh/context-saver.json` 是可选的差集覆盖，只写 Connectors 之外的服务器（例如 `cua-driver`）或个别字段覆盖（`command`/`args`/`env`/`cwd`）；`disabled: true` 可让某台不被接管。不写这个文件时插件完全靠 mirror 工作，阈值走 bundle 默认值。
 
-与其他 MCP 注册共存：插件在 `agent/created`（`{ global: true }`，否则 Host 收不到 agent 作用域事件）时对该 agent 执行 `tools.restrict({ deny })`，只隐藏**本插件接管的服务器**的直连 `mcp__*` 工具；manager 里新增但没被接管（非 stdio）的服务器保留直连，不会被误伤。
+与其他 MCP 注册共存：插件在 `agent/created`（`{ global: true }`，否则 Host 收不到 agent 作用域事件）时对该 agent 执行 `tools.restrict({ deny })`，只隐藏**本插件接管的服务器**的直连 `mcp__*` 工具；Connectors 里新增但没被接管（非 stdio）的服务器保留直连，不会被误伤。
 
 工具名来自插件自己的目录，并缓存到 `~/.dsh/context-saver.catalog.json`：冷启动时先用缓存里的名单拦截，服务连上后再补一次，避免「新会话早于目录就绪」。缓存按当前接管列表裁剪，删除的服务器不会留下幽灵 deny。**已存在的会话不受影响**，需要新会话才生效。
 
@@ -73,9 +73,9 @@ git clone https://github.com/KevinZhangNothing/dsh-context-saver.git
 plugin_manager action=install_bundle target=./dsh-context-saver
 ```
 
-**环境要求**：Node.js >= 22.19；`@deepseek-ai/dsh-*` 0.3.0-rc.1 系列（`BasicCompactionEngine`、`tools.restrict` 是内部接口，跨大版本可能失效）。
+**环境要求**：Node.js >= 22.19；`@deepseek-ai/dsh-*` 0.3.0-rc.1 及以后（0.3.0-rc.3 验证过；`BasicCompactionEngine`、`tools.restrict` 是内部接口，跨大版本可能失效）。
 
-安装即用：插件自动镜像 mcp-manager 里已配置的 stdio 服务器，不需要再写清单，也不需要禁用 mcp-manager（被接管服务器的直连工具会在新会话隐藏）。只有当某台服务器不在 manager 里、或需要覆盖启动命令时，才在 `~/.dsh/context-saver.json` 里补一条差集。新会话选 **PTC + Fold** 可用确定性压缩，选 **PTC** 也能享受折叠与按需暴露。
+安装即用：插件自动镜像 Connectors 里已配置的 stdio 服务器（官方 `@deepseek-ai/dsh-mcp-manager/server` 行），不需要再写清单，被接管服务器的直连工具会在新会话隐藏。只有当某台服务器不在 Connectors 里、或需要覆盖启动命令时，才在 `~/.dsh/context-saver.json` 里补一条差集。新会话选 **PTC + Fold** 可用确定性压缩，选 **PTC** 也能享受折叠与按需暴露。
 
 ## 验证记录
 
