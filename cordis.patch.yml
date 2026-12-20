@@ -26,7 +26,9 @@
       config:
         id: ptc-fold
         name: 'PTC + Fold'
-        order: 4
+        # Shipped presets occupy order 1-5 (minimal is 4, cordis is 5);
+        # this variant sorts after them instead of colliding.
+        order: 6
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
@@ -131,14 +133,6 @@
                 config:
                   provider: fork
                   toolName: subagent_fork
-              - id: workflow-ptc
-                name: '@deepseek-ai/dsh-workflow-ptc'
-                disabled: true
-                config:
-                  provider: spawn
-              - id: tool-workflow
-                name: '@deepseek-ai/dsh-tool-workflow'
-                disabled: true
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo
