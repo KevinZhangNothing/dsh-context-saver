@@ -4,13 +4,17 @@
 
 一个 DSH 插件管住上下文预算：MCP 工具按需暴露、tool output 可逆折叠、压缩输出确定性 seed index。实测把大型会话的系统提示从 275,891 字符压到 87,364 字符（约 79.7k → 25k token），新会话直连 `mcp__*` 声明为 0。
 
-三件事一起做：
+五件事一起做：
 
 1. **MCP 按需暴露**：MCP 工具不再直连注册，收进 `mcp_search_tools` / `mcp_describe_tool` / `mcp_execute_tool`，完整 schema 不进工具声明，只在提示词里留一段服务清单（≤4096 字符）。
 2. **连续折叠**：过期的 tool output 换成 `{#code FOLDED}` 指针，`recall_folded` 读原文，`unfold` 换回上下文。
 
 > 三个 broker 工具叫 `mcp_find_tools` / `mcp_show_tool` / `mcp_call_tool`，与官方 mcp-manager 自带的 `mcp_search_tools` / `mcp_describe_tool` / `mcp_execute_tool` 不冲突。
 3. **确定性压缩**：复用 `dsh-compaction-basic` 的选段与 durable 替换，只覆盖它的唯一扩展点 `summarize()`，输出 verbatim seed index，不调用模型。
+4. **内联瘦身**：超大 tool output 先做保留结构的压缩（TOON 表、带原始行号的步进窗口、错误行保留），仍超标才折叠成指针。原文进 sidecar，`recall_folded` 逐字节取回。压缩走 never-worse 双门（字节 + token），过不了门就原样发。
+5. **发送端裁剪**：在 `llm/stream` 上裁**请求副本**——中间回合的思考文本、内容完全相同的重复读取、终端入参、上下文中部回合。本地会话日志、聊天记录、轨迹视图、导出**始终是全量**；关掉开关后发送内容与原始逐字节一致。
+
+> 第 4、5 项分别移植自 [dsh-plugin-save-token](https://github.com/playwithai/dsh-plugin-save-token) 与 [DaVinci-2nd/dsh-context-saver](https://github.com/DaVinci-2nd/dsh-context-saver)，两者均为 MIT；完整声明见 [ATTRIBUTION.md](ATTRIBUTION.md)。
 
 外加一个 `ptc-fold` 预设：PTC 的副本，压缩组只留 `tool-result-pruner` 和 `/compact`，压缩交给本插件。一个 bundle 安装，一次生效。
 
@@ -23,6 +27,8 @@
 | `lib/mcp-client.js` | MCP stdio JSON-RPC 客户端 |
 | `lib/catalog.js` | 工具名编解码、检索排序、服务段落渲染 |
 | `lib/fold.js` | 折叠策略、`{#code FOLDED}` 摘要、seed index 渲染 |
+| `lib/reduce.js` | 内联瘦身：结构感知压缩与 never-worse 双门（移植自 save-token） |
+| `lib/trim.js` | 发送端裁剪：思考 / 重复读取 / 终端入参 / 中部回合（移植自 DaVinci 版） |
 | `cordis.patch.yml` | Host 行 + `ptc-fold` 预设 |
 
 ## 设置项：设置页有入口，也可以直接改 JSON
@@ -44,6 +50,16 @@
 | `foldAtTokens` / `foldStepTokens` / `tailTokens` | 0 | 设为 >0 则改用绝对值，覆盖上面三个比例 |
 | `minFoldChars` | 2000 | 低于此长度不折叠 |
 | `seedIndexMaxChars` | 24000 | seed index 上限 |
+| `reduceInline` | `true` | 内联瘦身总开关 |
+| `reduceMinBytes` | 8192 | 低于此字节数的结果不瘦身 |
+| `reduceMinSavingBytes` | 1024 | 至少省这么多字节才采用候选 |
+| `reduceKeepRatioMax` | 0.72 | 压缩后不得大于原文的该比例 |
+| `trimEnabled` | `true` | 请求裁剪总开关 |
+| `trimThinking` | `true` | 剔除中间回合的思考文本（首尾回合保留） |
+| `trimRepeatedReads` | `true` | 折叠内容完全相同的重复读取（<200 字符不替换） |
+| `trimTerminalArgs` | `false` | 清空终端类工具调用的入参 |
+| `trimMiddleTurns` | `false` | 剔除上下文中部回合（有丢信息风险） |
+| `keepHeadTurns` / `keepTailTurns` | 5 / 5 | 中部剔除时保留的首尾回合数，最小 1 |
 | `callTimeoutMs` | 120000 | MCP 调用超时 |
 | `servers` | `[]`（不写则镜像 manager） | 差集：manager 里没有的服务器，或对同名服务器的字段覆盖 |
 
@@ -52,6 +68,10 @@
 折叠是离散事件：每个 `step/end` 检查一次，用量 ≥ `foldAtTokens` 且本次可释放 ≥ `foldStepTokens` 才动手；最新一条 tool result 永不折叠。替换沿用 pruner 协议（`compaction/prune` 影子计价 + `surfaceOp replace` + `sourceEventSeqs`），原文进 `~/.dsh/context-saver/<session>.jsonl`。
 
 压缩时 `summarize()` 抽取请求、结论、tool_call 动作、错误行，渲染成 seed index；base 引擎负责选段、framing、重试与 durable 写入。
+
+顺序是 **先瘦身后折叠**：`maybeFold()` 的同一次检查里，超大的 tool result 先做内联瘦身（保留结构，body 仍在上下文里），瘦完仍超标（或整体用量越过触发线）才折叠成指针。瘦身过的结果打 `{#code REDUCED}` 标记，后续检查直接跳过，不会反复改写同一段、也就不会反复打掉缓存前缀。
+
+发送端裁剪在 `llm/stream` 瀑布上跑，`{ global: true, prepend: true }`：用 `ctx.llm.stream()` 重新派发重建后的请求，并用 `WeakSet` 挡住二次进入。`purpose !== undefined` 的请求（压缩、会话标题）直接放行，不改它们自己的输入。
 
 ## 配置：零配置，自动跟随官方 Connectors
 
@@ -73,7 +93,7 @@ git clone https://github.com/KevinZhangNothing/dsh-context-saver.git
 plugin_manager action=install_bundle target=./dsh-context-saver
 ```
 
-**环境要求**：Node.js >= 22.19；`@deepseek-ai/dsh-*` 0.3.0-rc.1 及以后（0.3.0-rc.3 验证过；`BasicCompactionEngine`、`tools.restrict` 是内部接口，跨大版本可能失效）。
+**环境要求**：Node.js >= 22.19；`engines.dsh: ^0.3.0-rc.4`（0.3.0-rc.4 验证过；`BasicCompactionEngine`、`tools.restrict` 是内部接口，跨大版本可能失效）。
 
 安装即用：插件自动镜像 Connectors 里已配置的 stdio 服务器（官方 `@deepseek-ai/dsh-mcp-manager/server` 行），不需要再写清单，被接管服务器的直连工具会在新会话隐藏。只有当某台服务器不在 Connectors 里、或需要覆盖启动命令时，才在 `~/.dsh/context-saver.json` 里补一条差集。新会话选 **PTC + Fold** 可用确定性压缩，选 **PTC** 也能享受折叠与按需暴露。
 
@@ -86,6 +106,9 @@ plugin_manager action=install_bundle target=./dsh-context-saver
 - 干跑确认保留量走绝对值：`plainPolicy` 只发 `retainTokens`、不发 `retainRatio`；`foldExternal` 对 5 万字符结果生成指针且 `recall_folded` 原文一致
 - 真实 Host 复测：`include:context-saver` → `fiberPhase: active`；新会话系统提示 87,364 字符、直连 `mcp__*` 为 0、5 台服务器 178 个工具全部经 broker 暴露
 - 自动跟随：`mount servers=5 mirror=4 overlay=5`（4 台来自 manager 镜像，1 台来自差集）；改 `context-saver.json` 后目录 170→164→170、改 `mcp-manager.json` 同样触发 reload，全程不重挂
+- 0.2.0 内联瘦身：真实 Host 上一条 49,973 字符的工具结果被改写成 `{#d5f23023 REDUCED} 49,973 -> 12,519 bytes (lines)`，sidecar 记录 `blocks` 完整，`recall_folded` 原文一致
+- 0.2.0 请求裁剪：移植测试 14/14 通过（含"确定性 —— 同样输入两次裁剪结果一致，缓存前缀稳定"）
+- 0.2.0 全量：`node --test` 27/27（折叠 5 + MCP 目录 5 + 瘦身 3 + 裁剪 14）
 
 ## 限制与风险
 
@@ -94,7 +117,10 @@ plugin_manager action=install_bundle target=./dsh-context-saver
 - `ptc-fold` 复制自本机 0.3.0-rc.1 的 `ptc`，升级 DSH 后需重新生成。
 - MCP 仅支持 stdio；`direct` 曝光未实现，会按 `deferred` 处理。
 - 在 **PTC + Fold** 里，自动压缩走确定性 seed index，但手动 `/compact` 仍由官方 `dsh-compaction-basic`（`auto: false`）执行，会调用模型生成摘要；这一行存在的目的是提供 `command-compact` 注入的 `compaction` 服务。
+- 内联瘦身与折叠都会改写 surface，都会让提示词前缀失效一次；瘦身每个结果只做一次（`{#code REDUCED}` 标记），不会反复打掉缓存。
+- 请求裁剪只影响发送副本；关掉 `trimEnabled` 后发送内容与原始逐字节一致。
+- `save_token_expand` 与 dsh-plugin-save-token **工具名冲突**，两者不能同时启用：装本插件前先停用 save-token。
 
 ## License
 
-MIT
+MIT。包含来自 [dsh-plugin-save-token](https://github.com/playwithai/dsh-plugin-save-token)（Copyright (c) 2026 PlayWithAI）与 [DaVinci-2nd/dsh-context-saver](https://github.com/DaVinci-2nd/dsh-context-saver)（Copyright (c) 2026 DaVinci-2nd）的 MIT 代码，完整声明见 [ATTRIBUTION.md](ATTRIBUTION.md)。
