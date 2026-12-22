@@ -83,6 +83,13 @@
 
 工具名来自插件自己的目录，并缓存到 `~/.dsh/context-saver.catalog.json`：冷启动时先用缓存里的名单拦截，服务连上后再补一次，避免「新会话早于目录就绪」。缓存按当前接管列表裁剪，删除的服务器不会留下幽灵 deny。**已存在的会话不受影响**，需要新会话才生效。
 
+MCP 工具目录在运行中自动跟随服务端变化，对所有被接管的 stdio 服务器通用，不针对具体 provider：
+
+- 收到 MCP 标准通知 `notifications/tools/list_changed` 后，对该服务器重新执行 `tools/list`（翻完所有页），**整体替换**它在 broker 目录里的工具（新增、移除、描述与 schema 变化都会反映到 `mcp_find_tools` / `mcp_show_tool` / `mcp_call_tool`，`mcp_servers` 段落的工具数也会更新）。不需要重连 MCP 进程，也不需要新会话。
+- 每个服务器单飞刷新：刷新期间的多次通知合并为一次补刷；刷新失败保留旧目录、不把服务器标为失败，后续通知可恢复；重连/断连后旧连接迟到的结果与通知会被丢弃。
+- 对不发通知的服务器：`mcp_find_tools({ server })` 查询无命中，或 `mcp_show_tool` / `mcp_call_tool` 用了当前目录里没有的工具名时，会对该服务器自动刷新一次再重试（每台服务器约 3 秒冷却）。
+- `mcp_find_tools` 新增可选参数 `refresh: true`：先强制刷新该服务器（不传 `server` 时刷新所有就绪服务器）再搜索，绕过冷却。
+
 ## 安装
 
 ```bash
@@ -109,6 +116,8 @@ plugin_manager action=install_bundle target=./dsh-context-saver
 - 0.2.0 内联瘦身：真实 Host 上一条 49,973 字符的工具结果被改写成 `{#d5f23023 REDUCED} 49,973 -> 12,519 bytes (lines)`，sidecar 记录 `blocks` 完整，`recall_folded` 原文一致
 - 0.2.0 请求裁剪：移植测试 14/14 通过（含"确定性 —— 同样输入两次裁剪结果一致，缓存前缀稳定"）
 - 0.2.0 全量：`node --test` 27/27（折叠 5 + MCP 目录 5 + 瘦身 3 + 裁剪 14）
+- 动态目录：`node --test` 42/42（新增 `test/mcp-refresh.test.mjs` 10 项：`tools/list_changed` 增删改 schema、连发合并、失败保留旧目录并恢复、静默变更由 find/show/call 兜底、冷却与 `refresh: true`、多服务器隔离、建连期间通知不丢、重连后旧连接失效）
+- 动态目录 + 真实 firebase MCP：隔离 configstore 的端到端脚本中，同一连接调用 `firebase_update_environment` 改项目目录后收到通知，目录 66→75（新增 9 个 `crashlytics_*`），改回后 75→66；全程同一条 record/client，无重连，`mcp_call_tool` 与 `mcp_show_tool` 直接用新工具
 
 ## 限制与风险
 
